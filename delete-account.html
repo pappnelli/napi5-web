@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NAPI5 – fiók törlése / delete your account</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>NAPI5 – fiók törlése</h1>
+  <p class="en">Delete your NAPI5 account</p>
+
+  <p>Jelentkezz be a törlendő fiókkal. A törlés végleges: a fiók és minden hozzá tartozó adat (naplók, fotók, profilkép, barátok) megszűnik.</p>
+  <p class="en">Sign in with the account to delete. This is permanent: the account and all its data (logs, photos, profile picture, friends) are removed.</p>
+
+  <form id="form">
+    <label for="email">E-mail</label>
+    <input id="email" type="email" autocomplete="username" required>
+    <label for="password">Jelszó / Password</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <label class="check"><input id="sure" type="checkbox" required> Végleg törlöm a fiókomat. / Delete my account for good.</label>
+    <button id="go" type="submit">Fiók törlése / Delete account</button>
+    <p id="status" role="status"></p>
+  </form>
+
+  <h2>Az appban is törölheted</h2>
+  <p>Beállítások → Általános → Adataid → Fiók törlése.</p>
+  <p class="en">In the app: Settings → General → Your data → Delete my account.</p>
+
+  <h2>Nem tudsz bejelentkezni?</h2>
+  <p>Írj a fiókodhoz tartozó címről ide: <a href="mailto:pappnelli7@gmail.com">pappnelli7@gmail.com</a>. 30 napon belül töröljük.</p>
+  <p class="en">Can't sign in? Write from the account's address to the email above; we delete it within 30 days.</p>
+
+  <p><a href="privacy.html">Adatkezelési tájékoztató / Privacy policy</a></p>
+</main>
+<script>
+// Same steps as the app (src/lib/account.ts): own files first, then the account itself.
+// The key is the public (publishable) one the app ships with; row security limits it to the signed-in user.
+const URL_BASE = 'https://pngpxaktuczjkntdmfmq.supabase.co';
+const KEY = 'sb_publishable_Fk67lpq_armbItZmxdACcw_jVGjFGqv';
+
+async function call(path, method, body, token) {
+  const headers = { apikey: KEY, 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = 'Bearer ' + token;
+  const res = await fetch(URL_BASE + path, { method, headers, body: JSON.stringify(body) });
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) throw new Error((data && (data.msg || data.message || data.error_description)) || 'HTTP ' + res.status);
+  return data;
+}
+
+async function removeFiles(bucket, userId, token) {
+  for (;;) {
+    const files = await call('/storage/v1/object/list/' + bucket, 'POST', { prefix: userId, limit: 100 }, token);
+    if (!files || files.length === 0) return;
+    const removed = await call('/storage/v1/object/' + bucket, 'DELETE', { prefixes: files.map((f) => userId + '/' + f.name) }, token);
+    // Nothing removed although files are listed: stop here rather than loop or leave them behind unnoticed.
+    if (!removed || removed.length === 0) throw new Error('A fájlokat nem sikerült törölni. / Could not remove the files.');
+  }
+}
+
+async function deleteAccount(email, password) {
+  const session = await call('/auth/v1/token?grant_type=password', 'POST', { email, password });
+  const token = session.access_token;
+  for (const bucket of ['progress-photos', 'avatars']) await removeFiles(bucket, session.user.id, token);
+  await call('/rest/v1/rpc/delete_my_account', 'POST', {}, token);
+}
+
+document.getElementById('form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const status = document.getElementById('status');
+  const button = document.getElementById('go');
+  button.disabled = true;
+  status.className = '';
+  status.textContent = 'Törlés… / Deleting…';
+  try {
+    await deleteAccount(document.getElementById('email').value.trim(), document.getElementById('password').value);
+    document.getElementById('form').reset();
+    status.className = 'ok';
+    status.textContent = 'A fiókod törölve. / Your account is deleted.';
+  } catch (error) {
+    button.disabled = false;
+    status.className = 'bad';
+    status.textContent = 'Nem sikerült: ' + error.message;
+  }
+});
+</script>
+</body>
+</html>
